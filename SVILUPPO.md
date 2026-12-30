@@ -10,7 +10,7 @@ siti in versione desktop la prima volta, poi vale l'ultima scelta («Versione de
 - Dati dell'utente: `~/.local/share/rootitanium-desktop`, cache in `~/.cache/rootitanium-desktop`.
 
 **RPM: stessa Version del pacchetto SailfishOS** (`harbour-rootitanium.spec`, oggi 3.8), uguale ad `appVersion`
-in `app/test.qml`. La Release cresce per conto suo a ogni correzione solo desktop (oggi 3.8-2): gli
+in `app/test.qml`. La Release cresce per conto suo a ogni correzione solo desktop (oggi 3.8-3): gli
 aggiornamenti dall'app vedono solo un numero nuovo, quindi mai ripubblicare lo stesso.
 
 **Aggiornamenti dall'app** (`RtUpdater` in `main.cpp`, `dati/aggiornamento/`): una volta al giorno legge l'ultima
@@ -39,6 +39,9 @@ mai nel progetto: persa quella, le copie già installate rifiutano gli aggiornam
 5. Repository dnf nostro (Discover), con metadati AppStream; Flatpak; Web Push (spento, `RT_PUSH=1` per provarlo).
 6. ✅ Senza bus di sessione D-Bus l'app parte lo stesso (il doppio avvio lo ferma `istanza.lock` nella cartella dati).
    Prova: `scratch/prova-bus.sh CARTELLA`. Negli RPM dal 30 dic 2026 mattina; quelli della notte sono in `scratch/rpm-notte/`.
+7. ✅ Copia negli appunti (3.8-3): in QtWebEngine `navigator.clipboard.writeText()` chiede un permesso, a cui il pannello
+   delle estensioni non rispondeva. Ora `javascriptCanAccessClipboard` è acceso in schede e pannello; per leggere serve ancora
+   il permesso. Provato dall'utente con Proton Pass sul PC. Da fare: `readText()` dal pannello resta senza risposta.
 
 ## Rifare il motore e i pacchetti
 `motore/estrai.sh`, poi in `motore/`: `costruisci.sh configura`, `J=9 MEM=25g ./notte.sh`, `costruisci.sh installa`,

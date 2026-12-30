@@ -6059,6 +6059,9 @@ body.desk a:focus-visible{outline:2px solid var(--link);outline-offset:2px}
                     }
                     settings.fullScreenSupportEnabled: true
                     settings.javascriptEnabled: win.cfgJs
+                    // «Copia» dei siti (navigator.clipboard.writeText): come in Chrome, senza
+                    // chiedere. La LETTURA resta soggetta a permesso (javascriptCanPaste spento)
+                    settings.javascriptCanAccessClipboard: true
                     // task 2.6 #4: col default (solo da tocco) gli intent:// arrivati
                     // per redirect morivano dentro Chromium senza passare da
                     // onNavigationRequested. Ora passano tutti e il filtro è là.
@@ -7492,6 +7495,9 @@ body.desk a:focus-visible{outline:2px solid var(--link);outline-offset:2px}
                 sourceComponent: WebEngineView {
                     id: extPopupView
                     profile: normalProfile
+                    // senza, writeText() chiede un permesso a cui qui nessuno risponde e la
+                    // promessa resta appesa: Proton Pass non copiava nulla
+                    settings.javascriptCanAccessClipboard: true
                     url: extPopupBox.url
                     backgroundColor: win.pal.card
                     // stesso zoom delle schede (senza, testo minuscolo: le pagine delle

@@ -13,7 +13,7 @@
 
 Name:       rootitanium-desktop
 Version:    3.8
-Release:    2
+Release:    3
 Summary:    RooTitanium, a Qt 6 WebEngine web browser
 License:    GPL-3.0-or-later AND LGPL-3.0-only AND BSD-3-Clause AND Apache-2.0 AND MPL-2.0
 URL:        https://github.com/RootGPT-YouTube/RooTitanium-SailfishOS
@@ -78,6 +78,9 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Wed Dec 30 2026 RootGPT <rootgpt@localhost> - 3.8-3
+- Copy works in extension panels (Proton Pass) and with the copy buttons of web sites
+
 * Wed Dec 30 2026 RootGPT <rootgpt@localhost> - 3.8-2
 - Updates from the app: daily check, notification, signed package
 - On-screen keyboard opens for fields inside web pages (Wayland)

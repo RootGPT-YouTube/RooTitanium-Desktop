@@ -42,6 +42,9 @@ mai nel progetto: persa quella, le copie già installate rifiutano gli aggiornam
 7. ✅ Copia negli appunti (3.8-3): in QtWebEngine `navigator.clipboard.writeText()` chiede un permesso, a cui il pannello
    delle estensioni non rispondeva. Ora `javascriptCanAccessClipboard` è acceso in schede e pannello; per leggere serve ancora
    il permesso. Provato dall'utente con Proton Pass sul PC. Da fare: `readText()` dal pannello resta senza risposta.
+8. ✅ Tastiera a schermo (3.8.1-1): non compariva passando fra pagina, barra degli indirizzi e pannello di un'estensione, perché Qt
+   chiede di mostrarla prima di `disable`/`enable`. `RtWaylandIm` ripete la richiesta dopo, se c'è stato un tocco da meno di 1 s.
+   Sul Mi Pad 4, 5 passaggi: 1 riuscito prima, 5 dopo. «Cerca» di Proton Pass vero confermato dall'utente sul tablet il 30 dic 2026.
 
 ## Rifare il motore e i pacchetti
 `motore/estrai.sh`, poi in `motore/`: `costruisci.sh configura`, `J=9 MEM=25g ./notte.sh`, `costruisci.sh installa`,

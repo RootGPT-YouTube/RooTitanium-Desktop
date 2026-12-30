@@ -12,8 +12,8 @@
 %global __requires_exclude ^(libQt6WebEngine(Core|Quick|QuickDelegatesQml)\\.so\\.6.*|qt6qmlimport\\(QtWebEngine.*)$
 
 Name:       rootitanium-desktop
-Version:    3.8
-Release:    3
+Version:    3.8.1
+Release:    1
 Summary:    RooTitanium, a Qt 6 WebEngine web browser
 License:    GPL-3.0-or-later AND LGPL-3.0-only AND BSD-3-Clause AND Apache-2.0 AND MPL-2.0
 URL:        https://github.com/RootGPT-YouTube/RooTitanium-SailfishOS
@@ -78,6 +78,12 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Wed Dec 30 2026 RootGPT <rootgpt@localhost> - 3.8.1-1
+- On-screen keyboard: it now opens every time when you move between a page, the
+  address bar and an extension panel (for example the search box of Proton Pass)
+- Same version number as RooTitanium for Sailfish OS, whose only change (copy in
+  extension panels) was already here since 3.8-3
+
 * Wed Dec 30 2026 RootGPT <rootgpt@localhost> - 3.8-3
 - Copy works in extension panels (Proton Pass) and with the copy buttons of web sites
 

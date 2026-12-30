@@ -52,6 +52,7 @@
 #include <qpa/qplatforminputcontext.h>
 #include <qpa/qplatformintegration.h>
 #include <QtGui/private/qguiapplication_p.h>
+#include <QElapsedTimer>
 #include <QInputMethodQueryEvent>
 #include <QHash>
 #include <QOffscreenSurface>
@@ -2692,6 +2693,10 @@ private:
 // attiva cambia solo ImEnabled della stessa vista: Qt chiede di mostrare la
 // tastiera senza aver mai mandato «enable», e KWin non la apre. Qui, quando
 // l'accettazione cambia a parita' di oggetto, gli si fa rifare il passaggio.
+// Quando invece il fuoco passa a un altro oggetto (dalla pagina alla barra degli
+// indirizzi, o al pannello di un'estensione) la richiesta di mostrarla parte PRIMA
+// di «disable» ed «enable», e KWin la richiude subito: se il passaggio nasce da un
+// tocco, la si ripete dopo.
 class RtWaylandIm : public QObject
 {
 public:
@@ -2700,11 +2705,18 @@ public:
         m_ctx = QGuiApplicationPrivate::platformIntegration()->inputContext();
         // altri metodi di immissione (fcitx, ibus) fanno da soli
         if (!m_ctx || !m_ctx->inherits("QtWaylandClient::QWaylandInputContext")) return;
-        connect(app, &QGuiApplication::focusObjectChanged, this, &RtWaylandIm::watch);
+        connect(app, &QGuiApplication::focusObjectChanged, this, [this](QObject *o) {
+            watch(o);
+            // il segnale arriva dopo setFocusObject(): «enable» e' gia' partito
+            if (m_accepted && m_touch.isValid() && m_touch.elapsed() < 1000) m_ctx->showInputPanel();
+        });
         watch(QGuiApplication::focusObject());
+        app->installEventFilter(this);
     }
     bool eventFilter(QObject *o, QEvent *e) override
     {
+        if (e->type() == QEvent::TouchBegin || e->type() == QEvent::TouchEnd) m_touch.start();
+        if (!o || o != m_obj) return false;
         if (e->type() == QEvent::InputMethodQuery && !m_queued
             && (static_cast<QInputMethodQueryEvent *>(e)->queries() & Qt::ImEnabled)) {
             m_queued = true;   // dopo l'evento: prima il valore non e' ancora aggiornato
@@ -2715,10 +2727,8 @@ public:
 private:
     void watch(QObject *o)
     {
-        if (m_obj) m_obj->removeEventFilter(this);
         m_obj = o;
         m_accepted = m_ctx->inputMethodAccepted();
-        if (o) o->installEventFilter(this);
     }
     void check()
     {
@@ -2731,6 +2741,7 @@ private:
     }
     QPointer<QPlatformInputContext> m_ctx;
     QPointer<QObject> m_obj;
+    QElapsedTimer m_touch;   // dall'ultimo tocco
     bool m_accepted = false, m_queued = false;
 };
 #endif

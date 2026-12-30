@@ -1,0 +1,29 @@
+#!/bin/bash
+# Aiutante degli aggiornamenti di RooTitanium. Riceve l'RPM dallo standard input,
+# così da amministratore non apre mai un percorso scelto da altri.
+#   --verifica : controlla e basta (lo lancia l'app, senza privilegi)
+#   --installa : controlla di nuovo e installa (lanciato con pkexec)
+# Esiti: 3 firma non valida, 4 pacchetto sbagliato o non più nuovo, 5 installazione fallita
+set -u
+export PATH=/usr/sbin:/usr/bin LC_ALL=C.UTF-8
+umask 077
+N=rootitanium-desktop
+KEY=/usr/share/$N/RPM-GPG-KEY-$N
+case ${1:-} in --verifica|--installa) ;; *) echo "uso: $0 --verifica|--installa < pacchetto.rpm" >&2; exit 2;; esac
+T=$(mktemp -d /var/tmp/$N.XXXXXXXX) || exit 2
+trap 'rm -rf -- "$T"' EXIT
+F=$T/$N.rpm
+head -c 400000000 > "$F" || exit 2
+# solo la NOSTRA chiave, in un archivio a parte: le altre del sistema non contano;
+# «all» = serve la firma, non basta l'impronta
+rpmkeys --dbpath "$T/db" --import "$KEY" || exit 2
+rpmkeys --dbpath "$T/db" --define '_pkgverify_level all' -K "$F" >&2 || exit 3
+Q=$(rpm --dbpath "$T/db" -qp --qf '%{NAME} %{ARCH} %{EPOCHNUM} %{VERSION}-%{RELEASE}' "$F" 2>/dev/null) || exit 4
+read -r n a e v <<< "$Q"
+[ "$n" = "$N" ] && [ "$a" = "$(rpm -q --qf '%{ARCH}' $N)" ] && [ "$e" = 0 ] || { echo "pacchetto non adatto: $Q" >&2; exit 4; }
+case $v in *[!0-9A-Za-z.~^_+-]*) exit 4;; esac
+ORA=$(rpm -q --qf '%{VERSION}-%{RELEASE}' $N) || exit 4
+[ "$(rpm --eval "%{lua: print(rpm.vercmp('$v', '$ORA'))}")" = 1 ] || { echo "$v non è più nuovo di $ORA" >&2; exit 4; }
+[ "$1" = --verifica ] && exit 0
+# firma già controllata qui sopra con la nostra chiave
+dnf -y --nogpgcheck install "$F" >&2 || exit 5

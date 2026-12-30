@@ -1206,6 +1206,8 @@ Window {
         cfgBarBottom    = kvGet("set_barbottom", "0") === "1"
         cfgBarAutoHide  = kvGet("set_barautohide", "0") === "1"
         cfgAnim         = kvGet("set_anim", "0") === "1"
+        cfgAutoUpd      = kvGet("set_autoupd", "1") === "1"
+        if (typeof rtUpdater !== "undefined") rtUpdater.setAuto(cfgAutoUpd)
         cfgPushSites    = (typeof rtPush !== "undefined") && rtPush.isEnabled()
         cfgHomeNewTab   = kvGet("set_homenewtab", "0") === "1"
         cfgSearch       = kvGet("set_search", "duckduckgo")
@@ -1284,6 +1286,8 @@ Window {
         else if (k === "barautohide"){ cfgBarAutoHide = on; kvSet("set_barautohide", v); barShow() }
         else if (k === "homenewtab"){ cfgHomeNewTab = on; kvSet("set_homenewtab", v) }
         else if (k === "anim")     { cfgAnim = on;      kvSet("set_anim", v) }
+        else if (k === "autoupd")  { cfgAutoUpd = on;   kvSet("set_autoupd", v)
+                                     if (typeof rtUpdater !== "undefined") rtUpdater.setAuto(on) }
         else if (k === "pushsites"){ cfgPushSites = on; if (typeof rtPush !== "undefined") rtPush.setEnabled(on) }
         else if (k === "popups")   { cfgPopups = on;    kvSet("set_popups", v) }
         else if (k === "dnt")      { cfgDnt = on;       kvSet("set_dnt", v); applyViewPrefs(); syncPrivacy() }
@@ -1330,8 +1334,8 @@ Window {
     // sessione (solo schede normali, mai incognito né pagine interne .local);
     // salvata a ogni navigazione/chiusura scheda: non esiste un "on exit"
     // affidabile (swipe-close di lipstick può uccidere il processo)
-    function saveSession() {
-        if (cfgCloseTabs) return
+    function saveSession(force) {
+        if (cfgCloseTabs && !force) return
         var urls = [], grps = []
         for (var i = 0; i < tabsModel.count; i++) {
             var t = tabsModel.get(i)
@@ -2239,6 +2243,7 @@ Window {
                                      : win.t("Widevine: percorso tolto, vale dal prossimo avvio", "Widevine: path removed, takes effect on next start"))
             }
             else if (mDelS) win.removeCustomEngine(mDelS[1])
+            else if (u === "https://settings.local/checkupd") { win.updCheck(); return }
             else if (u === "https://settings.local/cleardata2") win.clearBrowsingData()
             win.loadInternal(view, "settings", win.settingsHtml(), "https://settings.local/")
         } else if (u.indexOf("https://permissions.local/") === 0) {
@@ -2363,8 +2368,8 @@ Window {
     // La sessione si salva prima (se «chiudi schede all'uscita» è spento) così
     // al prossimo avvio le schede tornano. rtNative.quitApp ha una rete di
     // sicurezza di 5 s; Qt.quit solo se il binario è più vecchio del test.qml.
-    function quitApp() {
-        saveSession()
+    function quitApp(keepTabs) {
+        saveSession(keepTabs === true)
         if (typeof rtNative !== "undefined" && rtNative.quitApp) rtNative.quitApp()
         else Qt.quit()
     }
@@ -3880,7 +3885,7 @@ ${body}
         }
         var bools = ["js","cookies","popups","dnt","cookies3p","noreferrer",
                      "storage3p","dark","startprivate","closetabs","farble","nocookie","barautohide","homenewtab","anim","swipenav","barbottom","pushsites","antihijack","gpuraster",
-                     "loupe","tabstrip","tabgroups","urlswipe","restoretabs"]
+                     "loupe","tabstrip","tabgroups","urlswipe","restoretabs","autoupd"]
         if (bools.indexOf(k) >= 0) {           // toggle: commuta .on e inverte l'href
             var on = v === "1"
             return "(function(){var a=document.getElementById('r_" + k + "');if(!a)return;"
@@ -4083,6 +4088,7 @@ ${uaRows}
 <button>${win.t("Salva", "Save")}</button>
 </form>
 <a class="srow" href="https://settings.local/pickwv"><span class="sbody"><span class="st">${win.t("Sfoglia…", "Browse…")}</span><span class="sd">${win.t("Scegli il file libwidevinecdm.so dal computer", "Pick the libwidevinecdm.so file from the computer")}</span></span><span class="chev">›</span></a>
+${win.updSettingsHtml()}
 <h2>${win.t("Informazioni", "About")}</h2>
 <a class="srow" href="https://about.local/"><span class="sbody"><span class="st">${win.t("Informazioni su RooTitanium", "About RooTitanium")}</span><span class="sd">${win.t("Versione, crediti e licenza", "Version, credits and license")}</span></span><span class="chev">›</span></a>
 <script>
@@ -4096,6 +4102,35 @@ document.addEventListener("focusin", function(e) {
 });
 </script>
 </body></html>`
+    }
+
+    // ===================== AGGIORNAMENTI (solo copia installata da RPM) =====================
+    property bool cfgAutoUpd: true
+    readonly property bool updOk: typeof rtUpdater !== "undefined" && !!rtUpdater && rtUpdater.installed !== ""
+    function updSettingsHtml() {
+        if (!updOk) return ""
+        return `<h2>${win.t("Aggiornamenti", "Updates")}</h2>
+${sToggle("autoupd", cfgAutoUpd, win.t("Avvisa quando c'è un aggiornamento", "Notify when an update is available"), win.t("Una volta al giorno chiede a GitHub qual è l'ultima versione", "Asks GitHub once a day for the latest version"))}
+<a class="srow" href="https://settings.local/checkupd"><span class="sbody"><span class="st">${win.t("Controlla adesso", "Check now")}</span><span class="sd">${win.t("Versione installata: ", "Installed version: ")}${htmlEsc(rtUpdater.installed)}</span></span></a>`
+    }
+    function updCheck() {
+        if (rtUpdater.state === "idle" || rtUpdater.state === "error") rtUpdater.check(true)
+        updDlg.open = true
+    }
+    function updRestart() {
+        kvSet("restart_once", "1")
+        rtUpdater.relaunchAfterExit()
+        quitApp(true)
+    }
+    Connections {
+        target: typeof rtUpdater !== "undefined" ? rtUpdater : null
+        function onUpToDate() { updDlg.open = false; toast.show(win.t("RooTitanium è aggiornato", "RooTitanium is up to date")) }
+        function onTapped() {
+            if (rtUpdater.state === "ready") { win.updRestart(); return }
+            updDlg.open = true
+            if (rtUpdater.state === "available") rtUpdater.install()
+        }
+        function onChanged() { if (rtUpdater.state === "ready") updDlg.open = true }
     }
 
     // ===================== NOTIFICHE PUSH: stato e istruzioni (task 2.8 #0) =====================
@@ -4305,19 +4340,19 @@ h2{color:var(--accent);font-size:14px;font-weight:600;margin:28px 0 12px}
 </style></head><body>
 <div class="htitle">${win.t("Informazioni su RooTitanium", "About RooTitanium")}</div>
 <img class="avatar" src="${win.aboutAvatar}" alt="RootGPT">
-<div class="name">RooTitanium ${win.appVersion}</div>
+<div class="name">RooTitanium ${win.updOk ? htmlEsc(rtUpdater.installed) : win.appVersion}</div>
 <div class="sub">${win.t("Un browser Qt6 WebEngine per Linux", "A Qt6 WebEngine browser for Linux")}</div>
 <div class="by">${win.t("di RootGPT, con Claude (Anthropic)", "by RootGPT, with Claude (Anthropic)")}</div>
 <a class="lnk" href="${repo}">${win.t("RooTitanium per Sailfish OS su GitHub", "RooTitanium for Sailfish OS on GitHub")}</a>
 <hr>
 <div class="lic">${win.t("Rilasciato sotto licenza GNU GPLv3", "Released under the GNU GPLv3")}</div>
-<div class="by">${win.t("Qt e Chromium sono quelli della distribuzione, sotto LGPLv3 e BSD.", "Qt and Chromium come from the distribution, under LGPLv3 and BSD.")}</div>
+<div class="by">${win.t("Qt è quello della distribuzione (LGPLv3); il motore Qt WebEngine è incluso e modificato da RooTitanium (LGPLv3, Chromium BSD).", "Qt comes from the distribution (LGPLv3); the Qt WebEngine engine is bundled and modified by RooTitanium (LGPLv3, Chromium BSD).")}</div>
 <h2>${win.t("Crediti", "Credits")}</h2>
-<div class="cr">${win.t("RooTitanium usa Qt e Qt WebEngine della distribuzione, disponibili sotto LGPLv3.", "RooTitanium uses the distribution's Qt and Qt WebEngine, available under the LGPLv3.")}</div>
+<div class="cr">${win.t("RooTitanium usa Qt della distribuzione e una propria versione di Qt WebEngine, disponibili sotto LGPLv3.", "RooTitanium uses the distribution's Qt and its own build of Qt WebEngine, available under the LGPLv3.")}</div>
 <a class="crlnk" href="https://doc.qt.io/qt-6/qtwebengine-index.html">${win.t("Apri Qt WebEngine", "Open Qt WebEngine")}</a>
 <div class="cr">${win.t("Il motore che disegna le pagine è Chromium. Copyright The Chromium Authors, disponibile secondo la licenza BSD.", "The engine that draws the pages is Chromium. Copyright The Chromium Authors, available under the BSD license.")}</div>
 <a class="crlnk" href="https://www.chromium.org/">${win.t("Apri il sito di Chromium", "Open the Chromium website")}</a>
-<div class="cr">${win.t("Il motore è Chromium " + win.chromeMajor + ". Le correzioni di sicurezza arrivano con gli aggiornamenti della distribuzione, grazie al lavoro del progetto Chromium e di The Qt Company.", "The engine is Chromium " + win.chromeMajor + ". Security fixes come with the distribution's updates, thanks to the work of the Chromium project and The Qt Company.")}</div>
+<div class="cr">${win.t("Il motore è Chromium " + win.chromeMajor + ". Le correzioni di sicurezza arrivano con gli aggiornamenti di RooTitanium, grazie al lavoro del progetto Chromium e di The Qt Company.", "The engine is Chromium " + win.chromeMajor + ". Security fixes come with RooTitanium updates, thanks to the work of the Chromium project and The Qt Company.")}</div>
 <a class="crlnk" href="https://chromereleases.googleblog.com/">${win.t("Apri gli annunci di sicurezza di Chrome", "Open the Chrome security releases")}</a>
 <div class="cr">${win.t("Le protezioni anti-fingerprint e il blocco dei banner cookie sono ispirati a Brave e Cromite. Grazie per il lavoro pionieristico sulla privacy nel browser!", "The anti-fingerprint protections and cookie-banner blocking are inspired by Brave and Cromite. Thanks for the pioneering work on browser privacy!")}</div>
 <a class="crlnk" href="https://github.com/brave/brave-browser" style="margin-bottom:2px">${win.t("Apri Brave su GitHub", "Open Brave on GitHub")}</a>
@@ -5465,9 +5500,13 @@ body.desk a:focus-visible{outline:2px solid var(--link);outline-offset:2px}
         // URL passato dal chooser di sistema (main.cpp → rtOpenUrl via .desktop %u).
         // typeof: la property manca se il binario è più vecchio del test.qml (scp).
         var initUrl = (typeof rtOpenUrl !== "undefined" && rtOpenUrl) ? takeAutoFs(rtOpenUrl) : ""
-        if (cfgStartPrivate && initUrl === "") { tabGroups = [{ id: 1, n: "" }]; saveGroups(); newTab(true); return }
+        // riavvio dopo un aggiornamento: le schede tornano comunque, una volta sola
+        var once = kvGet("restart_once", "0") === "1"
+        if (once) kvSet("restart_once", "0")
+        if (cfgStartPrivate && initUrl === "" && !once) { tabGroups = [{ id: 1, n: "" }]; saveGroups(); newTab(true); return }
         var urls = []
-        if (!cfgCloseTabs) { try { urls = JSON.parse(kvGet("session_tabs", "[]")) } catch(e) { urls = [] } }
+        if (!cfgCloseTabs || once) { try { urls = JSON.parse(kvGet("session_tabs", "[]")) } catch(e) { urls = [] } }
+        if (once && cfgCloseTabs) kvSet("session_tabs", "[]")
         if (!urls) urls = []
         // Niente schede da riaprire (opzione spenta, o sessione vuota): via anche
         // i gruppi della volta scorsa, si riparte dal solo «Generale». Altrimenti
@@ -7811,6 +7850,82 @@ body.desk a:focus-visible{outline:2px solid var(--link);outline-offset:2px}
                         color: frma.pressed ? win.pal.accentPress : win.pal.accent
                         Text { id: frOkTxt; anchors.centerIn: parent; text: win.t("Ho capito", "Got it"); color: "white"; font.pixelSize: 20*win.u }
                         MouseArea { id: frma; anchors.fill: parent; onClicked: firstRunDlg.dismiss() }
+                    }
+                }
+            }
+        }
+    }
+
+    // aggiornamento: disponibile → scaricamento → password → riavvio
+    Rectangle {
+        id: updDlg
+        property bool open: false
+        readonly property string st: typeof rtUpdater !== "undefined" && rtUpdater ? rtUpdater.state : "off"
+        readonly property bool wait: st === "checking" || st === "verifying" || st === "installing"
+        anchors.fill: parent
+        color: "#99000000"
+        visible: open || opacity > 0; z: 96
+        opacity: open ? 1 : 0; enabled: open
+        InOut on opacity {}
+        MouseArea { anchors.fill: parent; onPressAndHold: {} }   // modale
+        function why(e) {
+            return e === "rete" ? win.t("Il download non è riuscito. Controlla la connessione e riprova.", "The download failed. Check your connection and try again.")
+                 : e === "disco" ? win.t("Non c'è spazio per scaricare l'aggiornamento.", "There isn't enough space to download the update.")
+                 : e === "firma" ? win.t("Il file scaricato non ha la firma di RooTitanium: non è stato installato.", "The downloaded file isn't signed by RooTitanium: it was not installed.")
+                 : e === "pacchetto" ? win.t("Il file scaricato non è adatto a questo computer: non è stato installato.", "The downloaded file doesn't fit this computer: it was not installed.")
+                 : win.t("L'installazione non è riuscita. RooTitanium è rimasto alla versione di prima.", "The installation failed. RooTitanium is still at the previous version.")
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(updDlg.width - 48*win.u, 470*win.u)
+            height: updCol.height + 36*win.u
+            radius: 14*win.u; color: win.pal.card; border.color: win.pal.border; border.width: 1
+            SoftShadow { r: 14 * win.u }
+            Column {
+                id: updCol
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top; anchors.topMargin: 18*win.u
+                width: parent.width - 44*win.u
+                spacing: 14*win.u
+                Text { width: parent.width; color: win.pal.fg; font.pixelSize: 22*win.u; font.bold: true; wrapMode: Text.Wrap
+                    text: updDlg.st === "error" ? win.t("Aggiornamento non riuscito", "Update failed")
+                        : updDlg.st === "ready" ? win.t("Aggiornamento installato", "Update installed")
+                        : updDlg.st === "checking" ? win.t("Cerco aggiornamenti…", "Checking for updates…")
+                        : "RooTitanium " + (typeof rtUpdater !== "undefined" && rtUpdater ? rtUpdater.version : "") }
+                Text { width: parent.width; color: win.pal.fg2; font.pixelSize: 17*win.u; wrapMode: Text.Wrap; lineHeight: 1.25
+                    visible: text !== ""
+                    text: updDlg.st === "available" ? win.t("È disponibile una versione nuova. Il pacchetto pesa circa 100 MB; per installarlo il sistema può chiederti la password.", "A new version is available. The package is about 100 MB; the system may ask for your password to install it.")
+                        : updDlg.st === "downloading" ? win.t("Scarico l'aggiornamento: ", "Downloading the update: ") + Math.round(rtUpdater.progress * 100) + "%"
+                        : updDlg.st === "verifying" ? win.t("Controllo la firma…", "Checking the signature…")
+                        : updDlg.st === "installing" ? win.t("Installo l'aggiornamento…", "Installing the update…")
+                        : updDlg.st === "ready" ? win.t("Riavvia l'app per usare la versione nuova: il computer resta acceso. Le schede aperte tornano, quelle anonime no.", "Restart the app to use the new version: your computer stays on. Open tabs come back, private ones don't.")
+                        : updDlg.st === "error" ? updDlg.why(rtUpdater.error) : "" }
+                Rectangle {
+                    visible: updDlg.st === "downloading"
+                    width: parent.width; height: 6*win.u; radius: height/2; color: win.pal.border
+                    Rectangle { height: parent.height; radius: height/2; color: win.pal.accent
+                        width: updDlg.st === "downloading" ? parent.width * rtUpdater.progress : 0 }
+                }
+                Row {
+                    anchors.right: parent.right; spacing: 10*win.u
+                    visible: !updDlg.wait
+                    Rectangle {
+                        width: updNoTxt.paintedWidth + 40*win.u; height: 56*win.u; radius: 28*win.u
+                        color: updNoMa.pressed ? win.pal.neutralPress : "transparent"
+                        Text { id: updNoTxt; anchors.centerIn: parent; color: win.pal.link; font.pixelSize: 20*win.u
+                            text: updDlg.st === "downloading" ? win.t("Annulla", "Cancel")
+                                : updDlg.st === "error" ? win.t("Chiudi", "Close") : win.t("Più tardi", "Later") }
+                        MouseArea { id: updNoMa; anchors.fill: parent
+                            onClicked: { if (updDlg.st === "downloading") rtUpdater.cancel(); updDlg.open = false } }
+                    }
+                    Rectangle {
+                        visible: updDlg.st === "available" || updDlg.st === "ready"
+                        width: updOkTxt.paintedWidth + 40*win.u; height: 56*win.u; radius: 28*win.u
+                        color: updOkMa.pressed ? win.pal.accentPress : win.pal.accent
+                        Text { id: updOkTxt; anchors.centerIn: parent; color: "white"; font.pixelSize: 20*win.u
+                            text: updDlg.st === "ready" ? win.t("Riavvia l'app ora", "Restart the app now") : win.t("Aggiorna", "Update") }
+                        MouseArea { id: updOkMa; anchors.fill: parent
+                            onClicked: updDlg.st === "ready" ? win.updRestart() : rtUpdater.install() }
                     }
                 }
             }

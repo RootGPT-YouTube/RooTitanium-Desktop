@@ -12,6 +12,9 @@
 #include <QByteArray>
 #include <QStandardPaths>
 #include <QLockFile>
+#include <QSettings>
+#include <QVersionNumber>
+#include <QLocale>
 #include <QDir>
 #include <QRegularExpression>
 #include <QDBusConnection>
@@ -2443,6 +2446,246 @@ private:
 };
 
 #ifndef RT_SAILFISH
+// ===================== aggiornamenti =====================
+// Una volta al giorno si chiede a GitHub qual e' l'ultima release. Notifica;
+// al tocco: scarica, controlla la firma, installa con pkexec. Chi decide davvero
+// e' l'aiutante di sistema (dati/aggiornamento/), che ricontrolla tutto da
+// amministratore. Solo per la copia installata da RPM: altrove sta spento.
+#define RT_UPD_REPO "https://github.com/RootGPT-YouTube/RooTitanium-Desktop"
+class RtUpdater : public QObject
+{
+    Q_OBJECT
+    // off | idle | checking | available | downloading | verifying | installing | ready | error
+    Q_PROPERTY(QString state READ state NOTIFY changed)
+    Q_PROPERTY(QString installed READ installed NOTIFY changed)
+    Q_PROPERTY(QString version READ version NOTIFY changed)
+    Q_PROPERTY(QString error READ error NOTIFY changed)
+    Q_PROPERTY(double progress READ progress NOTIFY changed)
+public:
+    explicit RtUpdater(QObject *parent = nullptr) : QObject(parent)
+    {
+        const QString svc = QStringLiteral("org.freedesktop.Notifications");
+        const QString path = QStringLiteral("/org/freedesktop/Notifications");
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        bus.connect(svc, path, svc, QStringLiteral("ActivationToken"), this, SLOT(onToken(uint,QString)));
+        bus.connect(svc, path, svc, QStringLiteral("ActionInvoked"), this, SLOT(onAction(uint,QString)));
+        m_timer.setInterval(30 * 60 * 1000);
+        connect(&m_timer, &QTimer::timeout, this, &RtUpdater::tick);
+        QDir(dir()).removeRecursively();   // resti di un aggiornamento interrotto
+        if (!QFileInfo(helper()).isExecutable()) return;
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [this, p](int code) {
+            p->deleteLater();
+            static const QRegularExpression re(QStringLiteral("^(\\S+) (\\S+)$"));
+            const auto m = re.match(QString::fromLatin1(p->readAllStandardOutput()).trimmed());
+            if (code != 0 || !m.hasMatch()) return;
+            m_installed = m.captured(1); m_arch = m.captured(2);
+            setState(QStringLiteral("idle"));
+            if (m_auto) schedule();
+        });
+        p->start(QStringLiteral("rpm"), { QStringLiteral("-qf"), QStringLiteral("--qf"),
+                 QStringLiteral("%{VERSION}-%{RELEASE} %{ARCH}"),
+                 QFileInfo(QStringLiteral("/proc/self/exe")).canonicalFilePath() });
+    }
+    QString state() const { return m_state; }
+    QString installed() const { return m_installed; }
+    QString version() const { return m_version; }
+    QString error() const { return m_error; }
+    double progress() const { return m_progress; }
+
+    Q_INVOKABLE void setAuto(bool on)
+    {
+        m_auto = on;
+        if (!on) m_timer.stop();
+        else if (!m_installed.isEmpty()) schedule();
+    }
+    Q_INVOKABLE void check(bool manual)
+    {
+        if (m_installed.isEmpty() || busy() || m_state == QLatin1String("ready")) return;
+        m_error.clear();
+        const QString before = m_state;
+        setState(QStringLiteral("checking"));
+        QNetworkRequest rq{ QUrl(feed()) };
+        rq.setRawHeader("User-Agent", "RooTitanium");
+        rq.setRawHeader("Accept", "application/vnd.github+json");
+        rq.setTransferTimeout(20000);
+        QNetworkReply *r = m_nam.get(rq);
+        connect(r, &QNetworkReply::finished, this, [this, r, manual, before] {
+            r->deleteLater();
+            const int http = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (r->error() != QNetworkReply::NoError && http != 404) {
+                if (manual) fail(QStringLiteral("rete")); else setState(before);
+                return;   // senza segnare l'ora: ci si riprova al prossimo giro
+            }
+            QSettings(conf(), QSettings::IniFormat).setValue(QStringLiteral("ultimo"), QDateTime::currentSecsSinceEpoch());
+            const QJsonObject o = QJsonDocument::fromJson(r->readAll()).object();
+            QString tag = o.value(QStringLiteral("tag_name")).toString();
+            if (tag.startsWith(QLatin1Char('v'))) tag.remove(0, 1);
+            static const QRegularExpression okTag(QStringLiteral("^[0-9]+(\\.[0-9]+)*-[0-9]+$"));
+            m_url.clear();
+            if (okTag.match(tag).hasMatch() && newer(tag, m_installed)) {
+                const QString want = QStringLiteral("rootitanium-desktop-%1.%2.rpm").arg(tag, m_arch);
+                for (const QJsonValue &v : o.value(QStringLiteral("assets")).toArray()) {
+                    const QString u = v.toObject().value(QStringLiteral("browser_download_url")).toString();
+                    if (v.toObject().value(QStringLiteral("name")).toString() == want
+                        && (u.startsWith(QStringLiteral(RT_UPD_REPO "/releases/download/")) || testing())) m_url = u;
+                }
+            }
+            if (m_url.isEmpty()) { m_version.clear(); setState(QStringLiteral("idle")); if (manual) emit upToDate(); return; }
+            m_version = tag;
+            setState(QStringLiteral("available"));
+            if (!manual) notify(tr2("RooTitanium %1 disponibile", "RooTitanium %1 available").arg(tag),
+                                tr2("Tocca per aggiornare", "Tap to update"), tr2("Aggiorna", "Update"));
+        });
+    }
+    Q_INVOKABLE void install()
+    {
+        if (busy() || m_url.isEmpty() || m_state == QLatin1String("ready")) return;
+        m_error.clear();
+        QDir().mkpath(dir());
+        m_file.setFileName(dir() + QStringLiteral("/aggiornamento.rpm"));
+        if (!m_file.open(QIODevice::WriteOnly | QIODevice::Truncate)) { fail(QStringLiteral("disco")); return; }
+        m_progress = 0;
+        setState(QStringLiteral("downloading"));
+        QNetworkRequest rq{ QUrl(m_url) };
+        rq.setRawHeader("User-Agent", "RooTitanium");
+        rq.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+        rq.setTransferTimeout(60000);   // fermo da 60 s, non durata totale
+        QNetworkReply *r = m_nam.get(rq);
+        m_reply = r;
+        connect(r, &QNetworkReply::readyRead, this, [this, r] {
+            const QByteArray b = r->readAll();
+            if (m_file.write(b) != b.size() || m_file.size() > MAX) r->abort();
+        });
+        connect(r, &QNetworkReply::downloadProgress, this, [this](qint64 got, qint64 tot) {
+            const double p = tot > 0 ? double(got) / tot : 0;
+            if (p - m_progress >= 0.01 || p >= 1) { m_progress = p; emit changed(); }
+        });
+        connect(r, &QNetworkReply::finished, this, [this, r] {
+            r->deleteLater();
+            m_file.write(r->readAll());
+            const bool full = m_file.flush() && m_file.error() == QFileDevice::NoError;
+            m_file.close();
+            const int http = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (m_cancel) { m_cancel = false; clean(); setState(QStringLiteral("available")); return; }
+            if (r->error() != QNetworkReply::NoError || http != 200 || !full) {
+                fail(full ? QStringLiteral("rete") : QStringLiteral("disco")); return;
+            }
+            // prima da utente, per non chiedere la password per un file cattivo
+            setState(QStringLiteral("verifying"));
+            run(helper(), { QStringLiteral("--verifica") }, [this] {
+                setState(QStringLiteral("installing"));
+                run(QStringLiteral("pkexec"), { helper(), QStringLiteral("--installa") }, [this] {
+                    clean();
+                    m_installed = m_version;
+                    setState(QStringLiteral("ready"));
+                    notify(tr2("RooTitanium %1 installato", "RooTitanium %1 installed").arg(m_version),
+                           tr2("Tocca per riavviare l'app", "Tap to restart the app"), tr2("Riavvia l'app", "Restart the app"));
+                });
+            });
+        });
+    }
+    Q_INVOKABLE void cancel() { if (m_state == QLatin1String("downloading") && m_reply) { m_cancel = true; m_reply->abort(); } }
+    // il processo nuovo aspetta che questo sia finito: profilo e nome D-Bus sono unici
+    Q_INVOKABLE void relaunchAfterExit()
+    {
+        const QStringList sh{ QStringLiteral("/bin/sh"), QStringLiteral("-c"),
+            QStringLiteral("i=0; while kill -0 %1 2>/dev/null && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done; exec /usr/bin/rootitanium-desktop")
+                .arg(QCoreApplication::applicationPid()) };
+        // fuori dal gruppo di processi di questa app, che systemd puo' chiudere con noi
+        QStringList a{ QStringLiteral("--user"), QStringLiteral("--collect"), QStringLiteral("--quiet") };
+        for (const char *v : { "WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME" })
+            if (qEnvironmentVariableIsSet(v)) a << QStringLiteral("--setenv=%1=%2").arg(QLatin1String(v), qEnvironmentVariable(v));
+        if (QProcess::execute(QStringLiteral("systemd-run"), a + sh) != 0)
+            QProcess::startDetached(sh.first(), sh.mid(1));
+    }
+signals:
+    void changed();
+    void upToDate();
+    void tapped();   // notifica toccata: il QML mostra il riquadro e avvia
+private slots:
+    void onToken(uint id, const QString &token) { if (id && id == m_note) qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8()); }
+    void onAction(uint id, const QString &) { if (!id || id != m_note) return; m_note = 0; RtWindowRaiser::raise(); emit tapped(); }
+private:
+    static constexpr qint64 MAX = 400000000;
+    static bool testing() { return qEnvironmentVariableIsSet("RT_AGGIORNA_PROVA"); }
+    static QString feed()
+    {
+        // per le prove: un altro indirizzo. La firma resta comunque obbligatoria
+        return testing() ? qEnvironmentVariable("RT_AGGIORNA_PROVA")
+                         : QStringLiteral("https://api.github.com/repos/RootGPT-YouTube/RooTitanium-Desktop/releases/latest");
+    }
+    static QString helper() { return QStringLiteral("/usr/libexec/rootitanium-desktop-aggiorna"); }
+    static QString dir() { return rtCacheDir() + QStringLiteral("/aggiornamento"); }
+    static QString conf() { return rtDataDir() + QStringLiteral("/aggiornamenti.conf"); }
+    static QString tr2(const char *it, const char *en)
+    { return QString::fromUtf8(QLocale().language() == QLocale::Italian ? it : en); }
+    // «3.8.1-1» viene dopo «3.8-2»: prima la versione, poi il numero di pacchetto
+    static bool newer(const QString &a, const QString &b)
+    {
+        const auto v = [](const QString &s, int i) { return QVersionNumber::fromString(s.section(QLatin1Char('-'), i, i)).normalized(); };
+        const int c = QVersionNumber::compare(v(a, 0), v(b, 0));
+        return c > 0 || (c == 0 && QVersionNumber::compare(v(a, 1), v(b, 1)) > 0);
+    }
+    bool busy() const
+    {
+        return m_state == QLatin1String("checking") || m_state == QLatin1String("downloading")
+            || m_state == QLatin1String("verifying") || m_state == QLatin1String("installing");
+    }
+    void schedule() { m_timer.start(); QTimer::singleShot(testing() ? 3000 : 60000, this, &RtUpdater::tick); }
+    void tick()
+    {
+        if (!m_auto) return;
+        const qint64 last = QSettings(conf(), QSettings::IniFormat).value(QStringLiteral("ultimo"), 0).toLongLong();
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        if (now - last < 24 * 3600 && last <= now) return;
+        check(false);
+    }
+    void run(const QString &prog, const QStringList &args, std::function<void()> ok)
+    {
+        auto *p = new QProcess(this);
+        p->setStandardInputFile(dir() + QStringLiteral("/aggiornamento.rpm"));
+        p->setProcessChannelMode(QProcess::MergedChannels);
+        connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) { p->deleteLater(); fail(QStringLiteral("installazione")); }
+        });
+        connect(p, &QProcess::finished, this, [this, p, ok](int code, QProcess::ExitStatus st) {
+            p->deleteLater();
+            if (st == QProcess::NormalExit && code == 0) { ok(); return; }
+            qWarning("[rt] aggiornamento, esito %d: %s", code, p->readAll().right(1500).constData());
+            // 126 = finestra della password chiusa: non e' un errore, si puo' riprovare
+            if (code == 126) { clean(); setState(QStringLiteral("available")); return; }
+            fail(code == 3 ? QStringLiteral("firma") : code == 4 ? QStringLiteral("pacchetto") : QStringLiteral("installazione"));
+        });
+        p->start(prog, args);
+    }
+    void clean() { QDir(dir()).removeRecursively(); }
+    void fail(const QString &why) { clean(); m_error = why; setState(QStringLiteral("error")); }
+    void setState(const QString &s) { m_state = s; emit changed(); }
+    void notify(const QString &title, const QString &body, const QString &label)
+    {
+        QDBusMessage m = QDBusMessage::createMethodCall(
+            QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
+            QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("Notify"));
+        m.setArguments({ QStringLiteral("RooTitanium"), m_note, QStringLiteral("rootitanium-desktop"), title, body,
+                         QStringList{ QStringLiteral("default"), label, QStringLiteral("vai"), label },
+                         QVariantMap{ { QStringLiteral("desktop-entry"), QStringLiteral("rootitanium-desktop") } }, -1 });
+        auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(m), this);
+        connect(w, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+            QDBusPendingReply<uint> r = *w; w->deleteLater();
+            if (!r.isError()) m_note = r.value();
+        });
+    }
+    QNetworkAccessManager m_nam;
+    QPointer<QNetworkReply> m_reply;
+    QFile m_file;
+    QTimer m_timer;
+    QString m_state = QStringLiteral("off"), m_installed, m_arch, m_version, m_url, m_error;
+    double m_progress = 0;
+    uint m_note = 0;
+    bool m_auto = false, m_cancel = false;
+};
+
 // ===================== tastiera a schermo su Wayland =====================
 // QWaylandInputContext::setFocusObject() (Qt 6.12.1) non fa nulla se l'oggetto
 // col fuoco e' lo stesso. Un campo che prende il fuoco DENTRO una pagina gia'
@@ -2890,6 +3133,10 @@ int main(int argc, char **argv)
                      [&openHandler](const QString &url) { openHandler.openUrl(url); });
     NativeHelper native;
     engine.rootContext()->setContextProperty(QStringLiteral("rtNative"), &native);
+#ifndef RT_SAILFISH
+    RtUpdater updater;
+    engine.rootContext()->setContextProperty(QStringLiteral("rtUpdater"), &updater);
+#endif
     engine.rootContext()->setContextProperty(QStringLiteral("rtOpen"), &openHandler);
     engine.rootContext()->setContextProperty(QStringLiteral("rtOpenUrl"), openUrl);
     // Quale tastiera e' in uso: la sceglie il launcher (che sa se il plugin

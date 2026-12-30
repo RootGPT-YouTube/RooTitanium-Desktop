@@ -1,0 +1,3 @@
+# Solo per firmare gli RPM (firma.sh): sul PC non serve installare nulla
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install rpm-sign gnupg2 createrepo_c && dnf clean all

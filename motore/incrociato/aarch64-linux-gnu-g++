@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /usr/bin/aarch64-linux-gnu-g++ --sysroot=/sysroot -B/sysroot/usr/lib/gcc/aarch64-redhat-linux/16 -L/sysroot/usr/lib/gcc/aarch64-redhat-linux/16 -nostdinc -nostdinc++ -isystem /sysroot/usr/include/c++/16 -isystem /sysroot/usr/include/c++/16/aarch64-redhat-linux -isystem /sysroot/usr/include/c++/16/backward "$@" -idirafter /sysroot/usr/lib/gcc/aarch64-redhat-linux/16/include -idirafter /sysroot/usr/include -Wl,--push-state,--as-needed -lgcc_s -Wl,--pop-state

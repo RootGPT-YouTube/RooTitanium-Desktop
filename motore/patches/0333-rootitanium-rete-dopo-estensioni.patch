@@ -1,0 +1,22 @@
+--- a/src/3rdparty/chromium/content/browser/renderer_host/render_frame_host_impl.cc	2026-12-29 22:58:59.549730357 +0100
++++ b/src/3rdparty/chromium/content/browser/renderer_host/render_frame_host_impl.cc	2026-12-29 22:58:59.592457257 +0100
+@@ -13821,11 +13821,14 @@
+   bool bypass_redirect_checks = CreateNetworkServiceDefaultFactoryInternal(
+       std::move(params), ukm_source_id, std::move(default_factory_receiver));
+ 
+-  // Add a disconnect handler when Network Service is running
+-  // out-of-process.
+-  if (IsOutOfProcessNetworkService() &&
+-      (!network_service_disconnect_handler_holder_ ||
+-       !network_service_disconnect_handler_holder_.is_connected())) {
++  // Add a disconnect handler. RooTitanium 0333: also when the Network Service
++  // runs in-process (always, in QtWebEngine). NetworkContext::
++  // ResetURLLoaderFactories() (first extension with webRequest or
++  // declarativeNetRequest enabled) drops every factory on purpose and relies on
++  // this handler to recreate them: without it, pages already open stay without
++  // network until they are reloaded.
++  if (!network_service_disconnect_handler_holder_ ||
++      !network_service_disconnect_handler_holder_.is_connected()) {
+     network_service_disconnect_handler_holder_.reset();
+     StoragePartition* storage_partition = GetStoragePartition();
+     network::mojom::URLLoaderFactoryParamsPtr monitoring_factory_params =

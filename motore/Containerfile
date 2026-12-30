@@ -1,0 +1,6 @@
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install 'dnf5-command(builddep)' 'dnf5-command(download)' rpm-build git patch ninja-build gcc-c++ which file && \
+    dnf -y builddep qt6-qtwebengine && \
+    dnf -y install qt6-qtbase-private-devel qt6-qtdeclarative-private-devel qt6-qtwebchannel-devel qt6-qtpositioning-devel || \
+    dnf -y install qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtwebchannel-devel qt6-qtpositioning-devel
+RUN mkdir -p /srpm && cd /srpm && dnf download --source qt6-qtwebengine && rpm2cpio *.src.rpm | cpio -idm --quiet '*.spec' '*.patch' '*.conf' '*.sh' || true

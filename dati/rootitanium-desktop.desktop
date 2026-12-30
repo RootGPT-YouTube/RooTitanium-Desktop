@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=RooTitanium
+GenericName=Web Browser
+GenericName[it]=Browser web
+Comment=Mobile-style web browser
+Comment[it]=Browser web in formato telefono
+Exec=rootitanium-desktop %u
+Icon=rootitanium-desktop
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=rootitanium-desktop

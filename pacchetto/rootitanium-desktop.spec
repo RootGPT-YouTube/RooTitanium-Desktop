@@ -1,0 +1,71 @@
+# RooTitanium Desktop: Qt della distribuzione, motore QtWebEngine nostro (motore/).
+# Versione e release SEMPRE uguali a harbour-rootitanium (SailfishOS).
+%global appdir %{_libdir}/%{name}
+%global debug_package %{nil}
+# il motore è già compilato, ripulito e col suo rpath: rpm non lo tocchi
+%global __brp_strip %{nil}
+%global __brp_strip_comment_note %{nil}
+%global __brp_check_rpaths %{nil}
+# le librerie accanto all'app sono private: né offerte né chieste ad altri
+%global __provides_exclude_from ^%{appdir}/.*$
+%global __requires_exclude ^(libQt6WebEngine(Core|Quick|QuickDelegatesQml)\\.so\\.6.*|qt6qmlimport\\(QtWebEngine.*)$
+
+Name:       rootitanium-desktop
+Version:    3.8
+Release:    1
+Summary:    RooTitanium, a Qt 6 WebEngine web browser
+License:    GPL-3.0-or-later AND LGPL-3.0-only AND BSD-3-Clause AND Apache-2.0 AND MPL-2.0
+URL:        https://github.com/RootGPT-YouTube/RooTitanium-SailfishOS
+Source0:    %{name}-%{version}.tar.gz
+# motore: cartella passata con --define "motore ..."
+ExclusiveArch: x86_64 aarch64
+BuildRequires: gcc-c++
+BuildRequires: qt6-qtbase-private-devel
+BuildRequires: qt6-qtdeclarative-devel
+# moduli QML: rpm non li ricava da solo
+Requires:   qt6-qtdeclarative%{?_isa}
+Requires:   qt6-qtwebchannel%{?_isa}
+Requires:   qt6-qtpositioning%{?_isa}
+Requires:   qt6-qtwayland%{?_isa}
+Provides:   bundled(qt6-qtwebengine) = 6.140.1
+Provides:   bundled(chromium) = 140.0.7339.264
+Requires:   hicolor-icon-theme
+Recommends: xdg-desktop-portal
+
+%description
+Web browser with the phone-style interface of RooTitanium for Sailfish OS,
+in a resizable window. It ships its own Qt WebEngine, patched to run browser
+extensions, on top of the Qt of the distribution.
+
+%prep
+%autosetup
+
+%build
+%if 0%{?binario:1}
+mkdir -p build && cp %{binario} build/%{name}
+%else
+CXXFLAGS="%{optflags}" LDFLAGS="%{?build_ldflags}" MOTORE=%{motore} BUILD_DIR=$PWD/build ./compila.sh
+%endif
+
+%install
+install -Dm755 build/%{name} %{buildroot}%{appdir}/%{name}
+install -m644 app/test.qml app/Readability.js app/rootitanium.png %{buildroot}%{appdir}/
+cp -r app/bergamot %{buildroot}%{appdir}/
+cp -a %{motore}/{lib,libexec,resources,locales,qml} %{buildroot}%{appdir}/
+install -d %{buildroot}%{_bindir}
+ln -s ../%{_lib}/%{name}/%{name} %{buildroot}%{_bindir}/%{name}
+install -Dm644 dati/%{name}.desktop %{buildroot}%{_datadir}/applications/%{name}.desktop
+for f in dati/icone/*.png; do
+  install -Dm644 $f %{buildroot}%{_datadir}/icons/hicolor/$(basename $f .png)/apps/%{name}.png
+done
+
+%files
+%license LICENSE NOTICE.md LICENSES/Apache-2.0.txt
+%{_bindir}/%{name}
+%{appdir}
+%{_datadir}/applications/%{name}.desktop
+%{_datadir}/icons/hicolor/*/apps/%{name}.png
+
+%changelog
+* Tue Dec 29 2026 RootGPT <rootgpt@localhost> - 3.8-1
+- First desktop package, same version as RooTitanium for Sailfish OS

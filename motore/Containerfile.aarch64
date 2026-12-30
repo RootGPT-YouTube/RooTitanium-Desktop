@@ -1,0 +1,7 @@
+FROM localhost/rt-motore:fc45
+RUN dnf -y install gcc-aarch64-linux-gnu gcc-c++-aarch64-linux-gnu binutils-aarch64-linux-gnu
+# sistema aarch64 con le dipendenze del motore, solo da linkare
+RUN dnf -y --installroot=/sysroot --forcearch=aarch64 --releasever=45 --use-host-config --setopt=install_weak_deps=False \
+      install filesystem glibc-devel gcc gcc-c++ libstdc++-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtwebchannel-devel qt6-qtpositioning-devel && \
+    dnf -y --installroot=/sysroot --forcearch=aarch64 --releasever=45 --use-host-config --setopt=install_weak_deps=False builddep qt6-qtwebengine && \
+    dnf -y --installroot=/sysroot clean all

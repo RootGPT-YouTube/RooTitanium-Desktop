@@ -1,0 +1,15 @@
+/memory/
+/scratch/
+/build/
+/build-aarch64/
+/RPMS/
+/motore/qtwebengine/
+/motore/build/
+/motore/build-aarch64/
+/motore/dest/
+/motore/dest-aarch64/
+/motore/bundle*/
+/motore/srpm/
+/motore/log/
+/motore/gn-pc/
+*.rpm
